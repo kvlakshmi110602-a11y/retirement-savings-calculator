@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retirement Savings Calculator — sample data</title>
+<style>
+body{font-family:Arial,sans-serif;margin:0;background:#fff8f0;color:#111}main{max-width:1000px;margin:auto;padding:24px}
+h1{font-size:42px;line-height:1.05;margin:8px 0}.accent{color:#d92323}
+.card{background:#fff;border:2px solid #111;border-radius:14px;padding:18px;margin:16px 0}
+label{display:block;font-weight:bold;margin:12px 0 4px}input,button{font:inherit;padding:10px;border:2px solid #111;border-radius:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px 16px}
+button{background:#d92323;color:#fff;font-weight:bold;cursor:pointer;margin:4px 4px 4px 0}
+button.secondary{background:#111}button:focus-visible,input:focus-visible{outline:4px solid #111;outline-offset:2px}
+table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #999;padding:8px;text-align:right}th:first-child,td:first-child{text-align:left}
+.bar-row{display:grid;grid-template-columns:64px 1fr 110px;gap:10px;align-items:center;margin:6px 0}
+.bar-track{background:#eee;border:1px solid #111;height:20px;display:flex}.bar-contrib{background:#111}.bar-growth{background:#d92323}
+.alert{border:3px solid #d92323;background:#fff;padding:12px;border-radius:10px}.big{font-size:32px;font-weight:bold}
+</style></head><body><main>
+<p><strong>Sample data only</strong> — hypothetical projection, not financial advice. Assumed returns are constant and not guaranteed.</p>
+<h1>Retirement Savings<br><span class="accent">Calculator</span></h1>
+<div id="errors"></div>
+<section class="card" aria-labelledby="inputs"><h2 id="inputs">Your sample plan</h2>
+<form id="calcForm"><div class="grid">
+<div><label for="currentAge">Current age</label><input id="currentAge" type="number" value="32"></div>
+<div><label for="retirementAge">Retirement age</label><input id="retirementAge" type="number" value="65"></div>
+<div><label for="currentSavings">Current savings ($)</label><input id="currentSavings" type="number" value="25000"></div>
+<div><label for="monthlyContribution">Monthly contribution ($)</label><input id="monthlyContribution" type="number" value="600"></div>
+<div><label for="annualReturnPct">Assumed annual return (%)</label><input id="annualReturnPct" type="number" step="0.1" value="6"></div>
+<div><label for="annualIncreasePct">Yearly contribution increase (%)</label><input id="annualIncreasePct" type="number" step="0.1" value="2"></div>
+<div><label for="employerMatchPct">Employer match (% of yours)</label><input id="employerMatchPct" type="number" value="50"></div>
+<div><label for="goalAmount">Savings goal ($, 0 = none)</label><input id="goalAmount" type="number" value="1000000"></div>
+</div>
+<p><button type="submit">Calculate projection</button>
+<button class="secondary" type="button" id="compareBtn">Compare return scenarios</button></p></form></section>
+<section class="card" aria-labelledby="result"><h2 id="result">Projection</h2>
+<p id="summary" aria-live="polite">Calculating…</p>
+<div id="chart" role="img" aria-label="Stacked bar chart of contributed amount versus investment growth by age; exact values are in the table below."></div>
+<p>Dark bar = money contributed (you + employer match). Red bar = investment growth. Every value is also in the table — never color-only.</p>
+<div id="scenarios"></div>
+<table><caption>Year-by-year projection (every 5 years plus retirement year)</caption>
+<thead><tr><th>Age</th><th>Balance</th><th>Contributed</th><th>Growth</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+<section class="card" aria-labelledby="saved"><h2 id="saved">Saved sample scenarios</h2>
+<ul id="scenarioList"></ul></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const money=n=>"$"+Math.round(n).toLocaleString("en-US");
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fields=["currentAge","retirementAge","currentSavings","monthlyContribution","annualReturnPct","annualIncreasePct","employerMatchPct","goalAmount"];
+const payload=()=>Object.fromEntries(fields.map(f=>[f,Number($(f).value)]));
+function showErrors(errors){const list=Object.entries(errors||{});$("errors").innerHTML=list.length?`<div class="alert" role="alert" tabindex="-1" id="errBox"><h2>Please fix:</h2><ul>${list.map(([k,m])=>`<li>${esc(k)}: ${esc(m)}</li>`).join("")}</ul></div>`:"";if(list.length)$("errBox").focus();}
+async function calculate(){
+ const res=await fetch("/api/projections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload())});
+ const r=await res.json(); if(!res.ok)return showErrors(r.errors); showErrors({});
+ const goal=r.goalAmount>0?` Goal ${money(r.goalAmount)}: ${r.goalProgressPct}% reached (${r.goalMet?"met":"not yet met"}); starting at ${r.requiredMonthlyForGoal===null?"more than the $20,000/month limit":money(r.requiredMonthlyForGoal)+"/month"} would reach it.`:"";
+ $("summary").innerHTML=`At age ${r.input.retirementAge} (${r.years} years): <span class="big">${money(r.finalBalance)}</span><br>You contribute ${money(r.totalEmployee)}, employer match adds ${money(r.totalEmployerMatch)}, investment growth adds ${money(r.totalGrowth)}.${goal}`;
+ const shown=r.yearly.filter((y,i)=>i%5===0||i===r.yearly.length-1);
+ const max=r.finalBalance||1;
+ $("chart").innerHTML=shown.map(y=>`<div class="bar-row"><span>Age ${y.age}</span><span class="bar-track"><span class="bar-contrib" style="width:${y.contributed/max*100}%"></span><span class="bar-growth" style="width:${Math.max(0,y.growth)/max*100}%"></span></span><span>${money(y.balance)}</span></div>`).join("");
+ $("rows").innerHTML=shown.map(y=>`<tr><td>${y.age}</td><td>${money(y.balance)}</td><td>${money(y.contributed)}</td><td>${money(y.growth)}</td></tr>`).join("");
+}
+$("calcForm").onsubmit=e=>{e.preventDefault();calculate();};
+$("compareBtn").onclick=async()=>{
+ const res=await fetch("/api/projections/compare",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload())});
+ const r=await res.json(); if(!res.ok)return showErrors(r.errors); showErrors({});
+ $("scenarios").innerHTML=`<h3>Return scenarios</h3><ul>${r.scenarios.map(s=>`<li>${esc(s.label)} at ${s.annualReturnPct}%: <strong>${money(s.finalBalance)}</strong> (growth ${money(s.totalGrowth)})</li>`).join("")}</ul>`;
+};
+(async()=>{calculate();
+ const data=await (await fetch("/api/scenarios")).json();
+ $("scenarioList").innerHTML=data.scenarios.map(s=>`<li>${esc(s.name)} — age ${s.input.currentAge} to ${s.input.retirementAge}, ${money(s.input.monthlyContribution)}/month → <strong>${money(s.finalBalance)}</strong></li>`).join("");
+})();
+</script></body></html>
